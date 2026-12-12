@@ -1137,7 +1137,8 @@ def take_while(arr, f):
 end
 
 # Groups elements of an array by the result of applying a function to each element.
-# Group keys are the `to_string` of the function result, so `1` and `"1"` share a group.
+# Groups array elements by the string representation of the key returned by `f`.
+# Key collisions across different types (such as `1` and `"1"`) raise an error.
 # `None` elements are grouped like any other value.
 #
 # Example:
@@ -1149,6 +1150,7 @@ end
 # Returns: dict
 def group_by(arr, f):
   var groups = dict()
+  | var key_types = dict()
   | if (not(is_array(arr))):
       error("first argument must be an array")
     elif (is_empty(arr)):
@@ -1159,9 +1161,17 @@ def group_by(arr, f):
         | while (i < len(arr)):
             let v = get(arr, i)
             | i += 1
-            | let key = to_string(f(v))
-            | if (is_none(get(groups, key))):
-                groups[key] = [v]
+            | let k = f(v)
+            | let key = to_string(k)
+            | let ktype = type(k)
+            | let prev_type = get(key_types, key)
+            | if (is_none(prev_type)):
+                do
+                  key_types[key] = ktype
+                  | groups[key] = [v]
+                end
+              elif (prev_type != ktype):
+                error("group_by: key collision between " + prev_type + " and " + ktype + " for \"" + key + "\"")
               else:
                 groups[key] += [v];
         | groups
@@ -1170,6 +1180,7 @@ end
 
 # Counts occurrences of each key extracted from the elements of an array,
 # returning a dict of `{key: count}`.
+# Key collisions across different types (such as `1` and `"1"`) raise an error.
 #
 # Example:
 # ```
@@ -1179,15 +1190,30 @@ end
 #
 # Returns: dict
 def frequencies_by(arr, f):
-  if (not(is_array(arr))):
-    error("first argument must be an array")
-  else:
-    fold(arr, dict(), fn(acc, x):
-      let key = to_string(f(x))
-      | let existing = get(acc, key)
-      | let count = if (is_none(existing)): 1 else: existing + 1
-      | set(acc, key, count);
-    )
+  var counts = dict()
+  | var key_types = dict()
+  | if (not(is_array(arr))):
+      error("first argument must be an array")
+    else:
+      do
+        var i = 0
+        | while (i < len(arr)):
+            let k = f(get(arr, i))
+            | i += 1
+            | let key = to_string(k)
+            | let ktype = type(k)
+            | let prev_type = get(key_types, key)
+            | if (is_none(prev_type)):
+                do
+                  key_types[key] = ktype
+                  | counts[key] = 1
+                end
+              elif (prev_type != ktype):
+                error("frequencies_by: key collision between " + prev_type + " and " + ktype + " for \"" + key + "\"")
+              else:
+                counts[key] += 1;
+        | counts
+      end
 end
 
 # Counts occurrences of each element in an array, returning a dict of `{value: count}`.
@@ -1660,7 +1686,33 @@ def sum_by(arr, f): fold(arr, 0, fn(acc, x): acc + f(x););
 # ```
 #
 # Returns: dict
-def index_by(arr, f): fold(arr, dict(), fn(acc, item): set(acc, to_string(f(item)), item););
+def index_by(arr, f):
+  var indexed = dict()
+  | var key_types = dict()
+  | if (not(is_array(arr))):
+      error("first argument must be an array")
+    else:
+      do
+        var i = 0
+        | while (i < len(arr)):
+            let item = get(arr, i)
+            | i += 1
+            | let k = f(item)
+            | let key = to_string(k)
+            | let ktype = type(k)
+            | let prev_type = get(key_types, key)
+            | if (is_none(prev_type)):
+                do
+                  key_types[key] = ktype
+                  | indexed[key] = item
+                end
+              elif (prev_type != ktype):
+                error("index_by: key collision between " + prev_type + " and " + ktype + " for \"" + key + "\"")
+              else:
+                indexed[key] = item;
+        | indexed
+      end
+end
 
 # Joins two arrays of dict records on `left_key`/`right_key`, similar to a SQL join.
 # Matching records are merged with `+` (right's fields win on collision). `kind` is one
@@ -1703,12 +1755,12 @@ def join_by(left, right, left_key, right_key, kind = "inner"):
     do
       let right_key_set = fold(right, dict(), fn(acc, r):
         let k = get(r, right_key)
-        | if (is_none(k)): acc else: set(acc, to_string(k), true);
+        | if (is_none(k)): acc else: set(acc, _value_key(k), true);
       )
       | let keep_if_found = kind == "semi"
       | filter(left, fn(l):
           let k = get(l, left_key)
-          | let found = if (is_none(k)): false else: !is_none(get(right_key_set, to_string(k)))
+          | let found = if (is_none(k)): false else: !is_none(get(right_key_set, _value_key(k)))
           | found == keep_if_found;
         )
     end
@@ -1719,12 +1771,12 @@ def join_by(left, right, left_key, right_key, kind = "inner"):
           fold(schema, record, fn(acc, k): if (in(keys(acc), k)): acc else: set(acc, k, None););
       | let right_matchable = filter(right, fn(r): !is_none(get(r, right_key));)
       | let right_unmatchable = filter(right, fn(r): is_none(get(r, right_key));)
-      | let right_by_key = group_by(right_matchable, fn(r): get(r, right_key);)
+      | let right_by_key = group_by(right_matchable, fn(r): _value_key(get(r, right_key));)
       | let right_schema = if (kind == "left" || kind == "full"): schema_of(right) else: []
       | let left_schema = if (kind == "right" || kind == "full"): schema_of(left) else: []
       | let left_keys_str = map(left, fn(l):
           let k = get(l, left_key)
-          | if (is_none(k)): None else: to_string(k);
+          | if (is_none(k)): None else: _value_key(k);
         )
       | let matched_group_keys = unique_by(
           filter(left_keys_str, fn(k): !is_none(k) && !is_none(get(right_by_key, k));),
@@ -1732,7 +1784,7 @@ def join_by(left, right, left_key, right_key, kind = "inner"):
         )
       | let left_side = flat_map(left, fn(l):
           let k = get(l, left_key)
-          | let group = if (is_none(k)): None else: get(right_by_key, to_string(k))
+          | let group = if (is_none(k)): None else: get(right_by_key, _value_key(k))
           | if (is_none(group)):
               if (kind == "left" || kind == "full"): [fill_missing(l, right_schema)] else: []
             else:

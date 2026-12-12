@@ -666,10 +666,25 @@ def test_take_while_coroutine():
   | assert_eq(collect(take_while(source(), fn(x): x < 3;)), [1, 2])
 end
 
-# @parametrize([[[1, 2, 3, 4, 5, 6], fn(x): x % 2;, {"0": [2, 4, 6], "1": [1, 3, 5]}], [[], fn(x): x;, dict()], [[1, None, 2], fn(x): x;, {"1": [1], "": [None], "2": [2]}], [[1, "1", 2], fn(x): x;, {"1": [1, "1"], "2": [2]}], [[None, None], fn(x): x;, {"": [None, None]}]])
+# @parametrize([[[1, 2, 3, 4, 5, 6], fn(x): x % 2;, {"0": [2, 4, 6], "1": [1, 3, 5]}], [[], fn(x): x;, dict()], [[1, None, 2], fn(x): x;, {"1": [1], "": [None], "2": [2]}], [[None, None], fn(x): x;, {"": [None, None]}]])
 def test_group_by(value, f, expected):
   let result = group_by(value, f)
   | assert_eq(result, expected)
+end
+
+def test_group_by_rejects_type_collision():
+  let msg = try: group_by([1, "1"], fn(x): x;) catch(e): e["message"]
+  | assert_eq(contains(msg, "key collision"), true)
+end
+
+def test_frequencies_by_rejects_type_collision():
+  let msg = try: frequencies_by([None, ""], fn(x): x;) catch(e): e["message"]
+  | assert_eq(contains(msg, "key collision"), true)
+end
+
+def test_index_by_rejects_type_collision():
+  let msg = try: index_by([1, "1"], fn(x): x;) catch(e): e["message"]
+  | assert_eq(contains(msg, "key collision"), true)
 end
 
 # @parametrize([[[1, 2, 3, 4, 5, 6], fn(x): x % 2;, {"0": 3, "1": 3}], [[], fn(x): x;, dict()]])
@@ -1108,6 +1123,14 @@ def test_join_by_inner():
   | let right = [{"uid": 2, "age": 30}, {"uid": 3, "age": 40}]
   | let result = join_by(left, right, "id", "uid")
   | assert_eq(result, [{"id": 2, "name": "bob", "uid": 2, "age": 30}])
+end
+
+def test_join_by_distinguishes_key_types():
+  let left = [{"id": 1}]
+  | let right = [{"id": "1"}]
+  | assert_eq(join_by(left, right, "id", "id"), [])
+  | assert_eq(join_by(left, right, "id", "id", "semi"), [])
+  | assert_eq(join_by(left, right, "id", "id", "anti"), [{"id": 1}])
 end
 
 def test_join_by_left_fills_missing_with_none():
